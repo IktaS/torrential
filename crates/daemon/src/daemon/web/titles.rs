@@ -7,9 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use torrential_core::catalog::Episode;
+use torrential_core::error::Tried;
+use torrential_core::protocol::GetOutcome;
 use torrential_core::time::now;
 use torrential_core::{
-    ArtKind, AttemptEvent, Decoders, Decoding, Error, ErrorCode, Playback, Player, Plays, Release, ReleaseId,
+    ArtKind, AttemptEvent, Decoders, Decoding, Error, ErrorCode, Job, Playback, Player, Plays, Release, ReleaseId,
     TitleCard, TitleId, TorrentId, VideoRef, Viewer, Watched,
 };
 
@@ -226,7 +228,15 @@ pub async fn play(conn: &mut Connection<'_>, request: &Request, asker: &Asker) -
     };
     let ask = super::body::<Play>(request).and_then(|Play { video, viewer, playback, source, replace }| {
         let player = player(viewer.map(Measured::viewer).transpose()?, playback, asker);
-        Ok(PlayTitle { video, pin: source, replace, player, plays: Plays::BROWSER, to: Destination::Plays })
+        Ok(PlayTitle {
+            video,
+            pin: source,
+            replace,
+            player,
+            plays: Plays::BROWSER,
+            to: Destination::Plays,
+            packs: attempt::Packs::Any,
+        })
     });
     let ask = match ask {
         Ok(ask) => ask,
@@ -253,6 +263,82 @@ pub async fn play(conn: &mut Connection<'_>, request: &Request, asker: &Asker) -
         line(conn, &event).await?;
     }
     line(conn, &last(ctx, outcome).await).await?;
+    conn.end().await
+}
+
+/// What `POST /api/title/download` takes. `source` pins one of the title's releases.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "DownloadTitle", optional_fields))]
+pub(super) struct Download {
+    /// `tt0063350`, `tt0903747:3:5`, or a series for its next episode.
+    video: VideoRef,
+    #[serde(default)]
+    source: Option<ReleaseId>,
+}
+
+/// The last line of a title download: the kept download it started or joined, or why none started.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "DownloadLine"))]
+pub(super) enum DownloadLine {
+    Downloaded { video: VideoRef, title: String, release: Release, job: Job, outcome: GetOutcome },
+    Failed { error: Error, tried: Vec<Tried> },
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum DownloadEvent {
+    Step(AttemptEvent),
+    End(DownloadLine),
+}
+
+/// `POST /api/title/download`: a line of JSON for each step of finding a source, the last being
+/// `downloaded` or `failed`. The download is kept in the configured downloads folder. Closing the
+/// connection stops the search for a source; once started, the download goes on in the engine.
+pub async fn download(conn: &mut Connection<'_>, request: &Request, _asker: &Asker) -> io::Result<bool> {
+    let ctx = conn.ctx;
+    let ask = super::body::<Download>(request);
+    let Download { video, source } = match ask {
+        Ok(ask) => ask,
+        Err(error) => return fail(conn, request, &error).await,
+    };
+    conn.begin(NDJSON, request).await?;
+    let (events_tx, mut events) = mpsc::unbounded_channel();
+    let work = super::super::titles::download(ctx, video.clone(), source, attempt::Packs::Any, move |event| {
+        if !matches!(event, AttemptEvent::Playing { .. } | AttemptEvent::Failed { .. }) {
+            let _ = events_tx.send(event);
+        }
+    });
+    tokio::pin!(work);
+    let outcome = loop {
+        tokio::select! {
+            biased;
+            Some(step) = events.recv() => line(conn, &DownloadEvent::Step(step)).await?,
+            outcome = &mut work => break outcome,
+            gone = conn.gone() => return Err(gone),
+        }
+    };
+    while let Ok(step) = events.try_recv() {
+        line(conn, &DownloadEvent::Step(step)).await?;
+    }
+    let end = match outcome {
+        Ok(done) => DownloadLine::Downloaded {
+            video: done.video,
+            title: done.name,
+            release: done.release,
+            job: done.job,
+            outcome: done.outcome,
+        },
+        Err(error) => {
+            let tried = match &error.details {
+                Some(torrential_core::error::Details::Tried(tried)) => tried.clone(),
+                _ => Vec::new(),
+            };
+            let error = Error { details: None, ..error };
+            DownloadLine::Failed { error, tried }
+        }
+    };
+    line(conn, &DownloadEvent::End(end)).await?;
     conn.end().await
 }
 

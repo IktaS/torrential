@@ -1410,6 +1410,7 @@ async fn a_title_play_whose_download_goes_before_its_video_is_served_fails_with_
         player: Player::External,
         plays: torrential_core::Plays::BROWSER,
         to: Destination::Plays,
+        packs: attempt::Packs::Any,
     };
     let outcome = attempt::run(&h.running.ctx, ask, |_| {}).await;
     h.changes(Request::Remove { refs: vec![prefix(&night[3])], delete: false }).await.unwrap();
@@ -2148,4 +2149,238 @@ async fn a_phone_and_a_tv_on_the_home_network_each_get_the_copy_for_their_screen
         (401, json!("not_paired")),
         "a TV that holds only a cast grant lists no sources"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_are_for_this_computer_and_a_new_downloads_folder_applies_to_the_next_download() {
+    let film = torrent(0xe1, "Night.of.the.Living.Dead.1968.1080p.BluRay.x264", &[("Night.1968.1080p.mp4", 2 * GIB)]);
+    let catalog = vec![titles::listed(&film, "archive.org", None)];
+    let h = Harness::with_search(fake::Search::scripted(
+        catalog,
+        vec![fake::Source::answers("archive.org", 0)],
+        BTreeMap::new(),
+    ));
+    h.swarm.publish(film.clone());
+    h.swarm.set_rate(GIB);
+
+    let (status, view) = get(&h, "/api/settings").await;
+    assert_eq!(status, 200, "{view}");
+    assert_eq!(view["settings"]["subtitles_online"], json!(true));
+    assert_eq!(view["restart_required"], json!([]));
+    assert!(view["config_file"].as_str().unwrap().ends_with("config.yaml"));
+
+    let device = On::pair(&h).await;
+    let (status, _, body) = fetch_on(&h, &device, "GET", "/api/settings", &[], "").await;
+    let refused: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((status, refused["error"]["code"].clone()), (403, json!("local_only")));
+
+    let old_dir = h.downloads();
+    let new_dir = h.dir.path().join("kept-films");
+    let mut values = view["settings"].clone();
+    values["downloads_dir"] = json!(new_dir.display().to_string());
+    let (status, saved) = post(&h, "/api/settings", values).await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["settings"]["downloads_dir"], json!(new_dir.display().to_string()));
+    assert_eq!(saved["restart_required"], json!([]), "the downloads folder applies at once");
+    assert_ne!(old_dir, new_dir);
+
+    let (status, _, body) =
+        fetch(&h, "POST", "/api/title/download", &["Content-Type: application/json"], r#"{"video":"tt0063350"}"#).await;
+    let lines: Vec<Value> =
+        String::from_utf8(body).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let last = lines.last().unwrap();
+    assert_eq!((status, &last["type"], &last["outcome"]), (200, &json!("downloaded"), &json!("started")), "{lines:#?}");
+    assert_eq!(last["job"]["dir"], json!(new_dir.display().to_string()));
+    assert_eq!(last["job"]["place"], json!("folder"));
+    assert_eq!(get(&h, "/api/jobs").await.1["jobs"][0]["dir"], json!(new_dir.display().to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_title_download_starts_a_kept_download_and_asking_again_joins_it() {
+    let film = torrent(
+        0xe2,
+        "Night.of.the.Living.Dead.1968.1080p.BluRay.x264",
+        &[("Night.1968.1080p.mp4", 2 * GIB), ("Night.1968.1080p.srt", 40_000)],
+    );
+    let catalog = vec![titles::listed(&film, "archive.org", None)];
+    let h = Harness::with_search(fake::Search::scripted(
+        catalog,
+        vec![fake::Source::answers("archive.org", 0)],
+        BTreeMap::new(),
+    ));
+    h.swarm.publish(film.clone());
+    h.swarm.set_rate(GIB);
+    let download = |body: &'static str| {
+        let h = &h;
+        async move {
+            let (status, _, body) =
+                fetch(h, "POST", "/api/title/download", &["Content-Type: application/json"], body).await;
+            let lines: Vec<Value> =
+                String::from_utf8(body).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+            (status, lines)
+        }
+    };
+    let (status, first) = download(r#"{"video":"tt0063350"}"#).await;
+    let last = first.last().unwrap();
+    assert_eq!((status, &last["type"], &last["outcome"]), (200, &json!("downloaded"), &json!("started")), "{first:#?}");
+    assert_eq!(last["title"], json!("Night of the Living Dead (1968)"));
+    let (_, second) = download(r#"{"video":"tt0063350"}"#).await;
+    let last = second.last().unwrap();
+    assert_eq!(
+        (&last["type"], &last["outcome"], &last["job"]["id"]),
+        (&json!("downloaded"), &json!("existing"), &first.last().unwrap()["job"]["id"])
+    );
+    let (_, jobs) = get(&h, "/api/jobs").await;
+    assert_eq!(jobs["jobs"].as_array().unwrap().len(), 1);
+    assert_eq!(jobs["jobs"][0]["place"], json!("folder"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_season_download_starts_a_batch_and_uses_one_season_pack_for_every_episode() {
+    let pack = torrent(
+        0xe3,
+        "Harbor.Lights.S01.1080p.WEB.x264",
+        &[
+            ("Harbor.Lights.S01E01.1080p.WEB.x264.mp4", 900 * MIB),
+            ("Harbor.Lights.S01E02.1080p.WEB.x264.mp4", 900 * MIB),
+            ("Harbor.Lights.S01E02.1080p.WEB.x264.srt", 40_000),
+            ("Harbor.Lights.S01E03.1080p.WEB.x264.mp4", 900 * MIB),
+        ],
+    );
+    let catalog = vec![titles::listed(&pack, "knaben", Some(20))];
+    let h = Harness::with_search(fake::Search::scripted(
+        catalog,
+        vec![fake::Source::answers("knaben", 0)],
+        BTreeMap::new(),
+    ));
+    h.swarm.publish(pack.clone());
+    h.swarm.set_rate(GIB);
+    let (status, created) = post(&h, "/api/batches", json!({ "title": "tt9999901", "season": 1 })).await;
+    assert_eq!(status, 200, "{created}");
+    assert_eq!(created["season"], json!(1));
+    assert_eq!(created["episodes"].as_array().unwrap().len(), 3);
+    assert_eq!(created["episodes"][0]["video"], json!("tt9999901:1:1"));
+    let id = created["id"].as_str().unwrap().to_string();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let batch = loop {
+        let (_, list) = get(&h, "/api/batches").await;
+        let batch =
+            list["batches"].as_array().unwrap().iter().find(|batch| batch["id"] == id.as_str()).unwrap().clone();
+        if batch["status"] != json!("active") {
+            break batch;
+        }
+        assert!(Instant::now() < deadline, "the batch should finish: {batch}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(batch["status"], json!("done"), "{batch}");
+    let episodes = batch["episodes"].as_array().unwrap();
+    assert!(episodes.iter().all(|episode| episode["state"] == json!("started")), "{batch}");
+    assert!(episodes.iter().all(|episode| episode["job"] == episodes[0]["job"]), "one pack holds all three episodes");
+    let job = &get(&h, "/api/jobs").await.1["jobs"][0];
+    assert_eq!(job["name"], json!(pack.name));
+    assert_eq!(job["selection"]["kind"], json!("patterns"), "{job}");
+    let patterns = job["selection"]["value"].as_array().unwrap();
+    assert_eq!(patterns.len(), 4, "three episodes and one subtitle: {job}");
+    for season_episode in ["S01E01", "S01E02", "S01E03"] {
+        assert!(patterns.iter().any(|pattern| pattern.as_str().unwrap().contains(season_episode)), "{job}");
+    }
+
+    let (status, refused) = post(&h, "/api/batches", json!({ "title": "tt0063350", "season": null })).await;
+    assert_eq!(
+        error(&(status, refused)),
+        (400, "usage", "a film downloads with its Download button, not as a season or show")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_season_download_tries_a_season_pack_before_a_better_seeded_single_episode() {
+    let pack = torrent(
+        0xe5,
+        "Harbor.Lights.S01.1080p.WEB.x264",
+        &[
+            ("Harbor.Lights.S01E01.1080p.WEB.x264.mp4", 900 * MIB),
+            ("Harbor.Lights.S01E02.1080p.WEB.x264.mp4", 900 * MIB),
+            ("Harbor.Lights.S01E03.1080p.WEB.x264.mp4", 900 * MIB),
+        ],
+    );
+    let single =
+        torrent(0xe6, "Harbor.Lights.S01E01.1080p.WEB.x264", &[("Harbor.Lights.S01E01.1080p.WEB.x264.mp4", 900 * MIB)]);
+    let catalog = vec![titles::listed(&single, "knaben", Some(90)), titles::listed(&pack, "knaben", Some(10))];
+    let h = Harness::with_search(fake::Search::scripted(
+        catalog,
+        vec![fake::Source::answers("knaben", 0)],
+        BTreeMap::new(),
+    ));
+    h.swarm.publish(single.clone());
+    h.swarm.publish(pack.clone());
+    h.swarm.set_rate(GIB);
+    let (status, created) = post(&h, "/api/batches", json!({ "title": "tt9999901", "season": 1 })).await;
+    assert_eq!(status, 200, "{created}");
+    let id = created["id"].as_str().unwrap().to_string();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (_, list) = get(&h, "/api/batches").await;
+        let batch =
+            list["batches"].as_array().unwrap().iter().find(|batch| batch["id"] == id.as_str()).unwrap().clone();
+        if batch["status"] != json!("active") {
+            assert_eq!(batch["status"], json!("done"), "{batch}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "the batch should finish: {batch}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let jobs = get(&h, "/api/jobs").await.1["jobs"].as_array().unwrap().clone();
+    assert_eq!(jobs.len(), 1, "one pack holds every episode: {jobs:#?}");
+    assert_eq!(jobs[0]["name"], json!(pack.name), "the season pack leads even with fewer seeders");
+    assert_eq!(jobs[0]["id"], json!(pack.info_hash.id().to_hex()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_still_waiting_when_the_engine_stops_resumes_after_it_starts_again() {
+    use super::super::batches::{Batch, BatchEpisode, BatchStatus, EpisodeState};
+    let pack =
+        torrent(0xe4, "Harbor.Lights.S01.1080p.WEB.x264", &[("Harbor.Lights.S01E02.1080p.WEB.x264.mp4", 900 * MIB)]);
+    let catalog = vec![titles::listed(&pack, "knaben", Some(20))];
+    let h = Harness::with_search(fake::Search::scripted(
+        catalog,
+        vec![fake::Source::answers("knaben", 0)],
+        BTreeMap::new(),
+    ));
+    h.swarm.publish(pack.clone());
+    h.swarm.set_rate(GIB);
+    let batch = Batch {
+        id: "resume01".into(),
+        title: "tt9999901".parse().unwrap(),
+        name: "Harbor Lights".into(),
+        season: Some(1),
+        status: BatchStatus::Active,
+        episodes: vec![BatchEpisode {
+            video: "tt9999901:1:2".parse().unwrap(),
+            season: 1,
+            episode: 2,
+            name: Some("Undertow".into()),
+            state: EpisodeState::Waiting,
+            job: None,
+            error: None,
+        }],
+        created_at: 1,
+    };
+    h.running.ctx.batches.insert(&batch).unwrap();
+    let h = h.crash_and_restart().await;
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (_, list) = get(&h, "/api/batches").await;
+        let found = list["batches"].as_array().unwrap().iter().find(|b| b["id"] == "resume01").unwrap().clone();
+        if found["status"] != json!("active") {
+            assert_eq!(found["status"], json!("done"), "{found}");
+            assert_eq!(found["episodes"][0]["state"], json!("started"), "{found}");
+            assert_eq!(found["episodes"][0]["job"], json!(pack.info_hash.id().to_hex()), "{found}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "the resumed batch should finish");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

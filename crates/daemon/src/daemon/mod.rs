@@ -1,4 +1,5 @@
 pub mod admission;
+pub(crate) mod batches;
 pub(crate) mod book;
 pub(crate) mod cast;
 pub(crate) mod ctx;
@@ -21,6 +22,7 @@ pub(crate) mod playing;
 pub mod resolve;
 pub(crate) mod search_port;
 pub(crate) mod server;
+pub(crate) mod settings;
 pub(crate) mod shelf;
 pub(crate) mod store;
 pub(crate) mod subtitle_port;
@@ -85,6 +87,8 @@ pub struct Ports {
     pub tvs: cast::Find,
     /// config.yaml's indexers, which the engine checks and changes.
     pub indexers: indexers::Indexers,
+    /// config.yaml as the web settings page reads and changes it.
+    pub settings: settings::Settings,
 }
 
 impl Ports {
@@ -115,6 +119,7 @@ impl Ports {
             Arc::new(titles::catalog_port::Live::new(&config)?)
         };
         let indexers = indexers::Indexers::new(paths.clone(), env.clone())?;
+        let settings_store = settings::Settings::new(paths.clone(), env.clone());
         let tvs = match test.map(|test| test.ssdp()).transpose()?.flatten() {
             Some(address) => cast::Find::At(address),
             None => cast::Find::Multicast,
@@ -139,6 +144,7 @@ impl Ports {
                 catalog,
                 tvs,
                 indexers,
+                settings: settings_store,
             });
         }
         let network = match test.map(|test| test.loopback_peers()).transpose()?.flatten() {
@@ -168,6 +174,7 @@ impl Ports {
             catalog,
             tvs,
             indexers,
+            settings: settings_store,
         })
     }
 }
@@ -238,6 +245,7 @@ pub fn start(
     let (events_tx, events) = mpsc::unbounded_channel();
     let (engine, thread) = engine_port::spawn(ports.engine, events_tx);
     let playing = playing::Playing::new();
+    let batches = batches::Batches::open(db)?;
     let owner = Owner::new(
         store,
         shelf.clone(),
@@ -250,24 +258,31 @@ pub fn start(
     )?;
     let (commands_tx, commands) = mpsc::unbounded_channel();
     let task = runtime.spawn(owner.run(commands, events));
-    let ctx = Arc::new_cyclic(|ctx| Ctx {
-        owner: OwnerHandle(commands_tx),
-        search: ports.search,
-        machine: ports.machine,
-        engine,
-        parse: ports.parse,
-        version,
-        preferences: ports.preferences,
-        http_port,
-        web: web::State::new(ports.subtitles),
-        media: media::State::new(ports.ffmpeg),
-        titles: titles::Titles::new(ports.catalog, shelf, timing),
-        playing,
-        news,
-        devices,
-        casts: cast::Casts::new(ctx.clone(), ports.tvs),
-        indexers: ports.indexers,
+    let ctx = Arc::new_cyclic(|weak| {
+        let casts = cast::Casts::new(weak.clone(), ports.tvs);
+        Ctx::with_self(weak.clone(), || Ctx {
+            owner: OwnerHandle(commands_tx),
+            search: ports.search,
+            machine: ports.machine,
+            engine,
+            parse: ports.parse,
+            version,
+            preferences: ports.preferences,
+            http_port,
+            web: web::State::new(ports.subtitles),
+            media: media::State::new(ports.ffmpeg),
+            titles: titles::Titles::new(ports.catalog, shelf, timing),
+            playing,
+            news,
+            devices,
+            casts,
+            indexers: ports.indexers,
+            settings: ports.settings,
+            batches,
+            self_ref: std::sync::OnceLock::new(),
+        })
     });
+    batches::resume(&ctx);
     let http = runtime.spawn(http::accept(ctx.clone(), players, reach));
     Ok(Running { ctx, owner: task, engine: thread, http })
 }

@@ -2,7 +2,7 @@
 //! downloads disk.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use torrential_core::{Machine, Player, Preferences, Profile};
 
@@ -13,7 +13,7 @@ use crate::machine::detect;
 
 pub struct Detector {
     machine: OnceLock<Machine>,
-    downloads: PathBuf,
+    downloads: RwLock<PathBuf>,
     disk: Arc<dyn Disk>,
     room: Arc<Mutex<Room>>,
 }
@@ -27,7 +27,12 @@ struct Room {
 
 impl Detector {
     pub fn start(env: &Env, downloads: PathBuf, disk: Arc<dyn Disk>) -> Arc<Detector> {
-        let detector = Arc::new(Detector { machine: OnceLock::new(), downloads, disk, room: Arc::default() });
+        let detector = Arc::new(Detector {
+            machine: OnceLock::new(),
+            downloads: RwLock::new(downloads),
+            disk,
+            room: Arc::default(),
+        });
         detector.measure();
         let (env, filling) = (env.clone(), detector.clone());
         std::thread::spawn(move || match detect(&env) {
@@ -44,7 +49,19 @@ impl Detector {
     #[cfg(test)]
     pub fn detected(machine: Machine, downloads: PathBuf, disk: Arc<dyn Disk>) -> Arc<Detector> {
         let room = Room { bytes: room(disk.as_ref(), &downloads), measuring: false };
-        Arc::new(Detector { machine: OnceLock::from(machine), downloads, disk, room: Arc::new(Mutex::new(room)) })
+        Arc::new(Detector {
+            machine: OnceLock::from(machine),
+            downloads: RwLock::new(downloads),
+            disk,
+            room: Arc::new(Mutex::new(room)),
+        })
+    }
+
+    /// The default download folder changed in config.yaml. The next ranking measures room there.
+    pub fn set_downloads(&self, downloads: PathBuf) {
+        *self.downloads.write().unwrap_or_else(|e| e.into_inner()) = downloads;
+        self.room.lock().unwrap_or_else(|e| e.into_inner()).bytes = None;
+        self.measure();
     }
 
     /// The profile to rank for, with the room last measured. It measures again for the next one.
@@ -62,7 +79,8 @@ impl Detector {
             return;
         }
         room.measuring = true;
-        let (disk, downloads, measured) = (self.disk.clone(), self.downloads.clone(), self.room.clone());
+        let downloads = self.downloads.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let (disk, measured) = (self.disk.clone(), self.room.clone());
         std::thread::spawn(move || {
             let bytes = self::room(disk.as_ref(), &downloads);
             *measured.lock().unwrap() = Room { bytes, measuring: false };

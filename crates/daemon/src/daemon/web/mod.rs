@@ -6,10 +6,12 @@
 //! waits for a preflight the engine never grants.
 
 pub mod assets;
+mod batches;
 mod cast;
 pub mod devices;
 mod online;
 pub mod play;
+mod settings;
 pub(super) mod titles;
 pub mod watch;
 #[cfg(test)]
@@ -71,6 +73,7 @@ pub async fn answer(conn: &mut Connection<'_>, request: &Request, route: &str, a
         (Method::Get, "subtitles") => return watch::subtitles(conn, request).await,
         (Method::Get, "title/sources") => return titles::sources(conn, request, asker).await,
         (Method::Post, "title/play") => return titles::play(conn, request, asker).await,
+        (Method::Post, "title/download") => return titles::download(conn, request, asker).await,
         (Method::Get, "title/art") => return titles::art(conn, request).await,
         (Method::Post, "ffmpeg") => return ffmpeg(conn, request).await,
         _ => {}
@@ -110,6 +113,15 @@ async fn respond(ctx: &Ctx, request: &Request, route: &str, asker: &Asker) -> Re
         (Method::Post, "watched/forget") => titles::forget(ctx, body(request)?).await,
         (Method::Post, "library") => titles::library(ctx, body(request)?).await,
         (Method::Get, "home") => titles::home(ctx).await,
+        (Method::Get, "batches") => batches::list(ctx),
+        (Method::Post, "batches") => batches::start(ctx, body(request)?).await,
+        (Method::Post, "batches/cancel") => batches::cancel(ctx, body(request)?),
+        (Method::Post, "batches/retry") => batches::retry(ctx, body(request)?),
+        (Method::Get, "settings") => settings::get(ctx, asker),
+        (Method::Post, "settings") => {
+            let values = body::<settings::ValuesWire>(request)?;
+            settings::save(ctx, asker, values).await
+        }
         (Method::Get, "version") => value(VersionReply { version: &ctx.version, notice: ctx.news.line() }),
         (Method::Get, "media") => {
             let (id, file) = file_of(request)?;

@@ -6,12 +6,15 @@ use torrential_core::PieceMap;
 use torrential_core::watching::{FINISHED_SHARE, FINISHED_WITHIN, SAVE_EVERY, WORTH_SAVING};
 use ts_rs::{Config, TS};
 
+use super::batches::{Identify, Listed as BatchList, Start as StartBatch};
 use super::cast::Start;
 use super::devices::{Me, Offer, Shown};
 use super::online::{Listed, Named, Online};
 use super::play::Playing;
-use super::titles::{Forget, Found, Measured, Play, PlayingLine, Position, Saved};
+use super::settings::{PlaybackChoice, ScreenChoice, UpdatesChoice, ValuesWire, View as SettingsView};
+use super::titles::{Download, DownloadLine, Forget, Found, Measured, Play, PlayingLine, Position, Saved};
 use super::{FfmpegLine, Pieces, SearchLine, VersionReply};
+use crate::daemon::batches::{Batch, BatchEpisode, BatchStatus, EpisodeState};
 use crate::daemon::devices::OFFER;
 use crate::daemon::downloads::{PIECE_RUNS, Served};
 use crate::daemon::media::thumbnail;
@@ -38,11 +41,25 @@ fn declarations(cfg: &Config) -> Vec<String> {
         Online::decl(cfg),
         Pieces::decl(cfg),
         VersionReply::decl(cfg),
+        ScreenChoice::decl(cfg),
+        PlaybackChoice::decl(cfg),
+        UpdatesChoice::decl(cfg),
+        ValuesWire::decl(cfg),
+        SettingsView::decl(cfg),
+        BatchStatus::decl(cfg),
+        EpisodeState::decl(cfg),
+        BatchEpisode::decl(cfg),
+        Batch::decl(cfg),
+        StartBatch::decl(cfg),
+        Identify::decl(cfg),
+        BatchList::decl(cfg),
         SearchLine::decl(cfg),
         FfmpegLine::decl(cfg),
         Found::decl(cfg),
         Measured::decl(cfg),
         Play::decl(cfg),
+        Download::decl(cfg),
+        DownloadLine::decl(cfg),
         PlayingLine::decl(cfg),
         Position::decl(cfg),
         Saved::decl(cfg),

@@ -80,6 +80,7 @@ pub fn declarations(cfg: &Config) -> Vec<String> {
         TorrentFile::decl(cfg),
         protocol::MetadataSource::decl(cfg),
         protocol::FilesReply::decl(cfg),
+        protocol::GetOutcome::decl(cfg),
         protocol::ChangeResult::decl(cfg),
         protocol::Kept::decl(cfg),
         protocol::Change::decl(cfg),

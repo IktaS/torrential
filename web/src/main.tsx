@@ -11,6 +11,7 @@ import { Player } from "./player/Player";
 import { TitlePlayer } from "./player/TitlePlayer";
 import { Link, useRoute } from "./router";
 import { SearchPage } from "./search/SearchPage";
+import { SettingsPage } from "./settings/SettingsPage";
 import { TitlePage } from "./titles/TitlePage";
 
 function App() {
@@ -31,6 +32,8 @@ function App() {
       return <DownloadsPage />;
     case "devices":
       return <DevicesPage />;
+    case "settings":
+      return <SettingsPage />;
     case "missing":
       return (
         <main className="mx-auto flex min-h-dvh max-w-4xl flex-col items-start justify-center gap-2 px-page">

@@ -177,7 +177,15 @@ async fn play_title(
     };
     let jobs = ctx.owner.ask(|reply| Command::Status { refs: Vec::new(), reply }).await?;
     let before: BTreeSet<TorrentId> = jobs.iter().map(|job| job.id).collect();
-    let ask = PlayTitle { video, pin, replace: None, player: Player::External, plays: Plays::ANY, to: to.clone() };
+    let ask = PlayTitle {
+        video,
+        pin,
+        replace: None,
+        player: Player::External,
+        plays: Plays::ANY,
+        to: to.clone(),
+        packs: attempt::Packs::Any,
+    };
     let played = match attempt::run(ctx, ask, |step| drop(steps.send(step))).await {
         Outcome::Played(played) => *played,
         Outcome::Failed { error, tried } if tried.is_empty() => return Err(error),

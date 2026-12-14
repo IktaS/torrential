@@ -966,6 +966,7 @@ async fn find(
                 player: Player::Device(Viewer { screen: Resolution::P1080, playback: tv.tv.decodes, decoders: None }),
                 plays: Plays::tv(&tv.tv),
                 to: Destination::Plays,
+                packs: attempt::Packs::Any,
             };
             let outcome = attempt::run(ctx, ask, |step| {
                 if let AttemptEvent::Resolved { title, video, .. } = &step {

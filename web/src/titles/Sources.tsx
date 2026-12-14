@@ -9,6 +9,7 @@ import { viewer } from "../player/plan";
 import { playPath } from "../router";
 import { ResultRow } from "../search/ResultRow";
 import { type SearchState, useSearchStream } from "../search/useSearch";
+import { DownloadButton } from "./Download";
 import { skipText } from "./words";
 
 function describe(state: SearchState, what: string): string {
@@ -89,8 +90,18 @@ export function Sources({ video, label, kind, open: opened }: Props) {
                   pick={at === 0}
                   failed={release.failed && skipText(release.failed)}
                   action={
-                    tvs.length > 0 && isVideo(release) ? (
-                      <CastButton look="row" label={`Play ${readable(release.name).title} on TV`} start={{ video, source: release.id }} />
+                    isVideo(release) ? (
+                      <div className="flex items-center gap-0.5">
+                        <DownloadButton
+                          video={video}
+                          source={release.id}
+                          look="row"
+                          label={`Download ${readable(release.name).title}`}
+                        />
+                        {tvs.length > 0 && (
+                          <CastButton look="row" label={`Play ${readable(release.name).title} on TV`} start={{ video, source: release.id }} />
+                        )}
+                      </div>
                     ) : undefined
                   }
                 />

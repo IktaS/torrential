@@ -11,9 +11,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use torrential_core::catalog::Episode;
-use torrential_core::protocol::{Continue, Home, TitlePage, TitleSources};
+use torrential_core::error::Details;
+use torrential_core::protocol::{Continue, GetOutcome, Home, TitlePage, TitleSources};
 use torrential_core::title::{Wanted, season_episodes, title_name};
-use torrential_core::watching::{next, play_target};
+use torrential_core::watching::{AttemptEvent, next, play_target};
 use torrential_core::{
     Category, EpisodeInfo, Error, ErrorCode, HexPrefix, Job, Kind, Next, Player, Preferences, Profile, Quality,
     Release, ReleaseId, SearchQuery, Skip, TitleDetails, TitleId, TorrentId, VideoRef,
@@ -22,6 +23,7 @@ use torrential_core::{
 use super::ctx::Ctx;
 use super::downloads::search;
 use super::owner::Command;
+use super::owner::plays::Destination;
 use super::shelf::Shelf;
 use catalog_port::CatalogPort;
 
@@ -313,6 +315,47 @@ pub(super) async fn pinned(ctx: &Ctx, video: &VideoRef, prefix: &str) -> Result<
         )
         .with_hint("give more of the ID")),
     }
+}
+
+/// The download a title download started or joined.
+pub(super) struct Downloaded {
+    pub name: String,
+    pub video: VideoRef,
+    pub release: Release,
+    pub job: Job,
+    pub outcome: GetOutcome,
+}
+
+/// Downloads one film or episode to keep, from the first of its sources that starts. This is the
+/// engine's `get` for a title, with each step sent to `report`.
+pub(super) async fn download(
+    ctx: &Ctx,
+    video: VideoRef,
+    pin: Option<ReleaseId>,
+    packs: attempt::Packs,
+    report: impl FnMut(AttemptEvent) + Send,
+) -> Result<Downloaded, Error> {
+    let jobs = ctx.owner.ask(|reply| Command::Status { refs: Vec::new(), reply }).await?;
+    let before: BTreeSet<TorrentId> = jobs.iter().map(|job| job.id).collect();
+    let ask = attempt::PlayTitle {
+        video: video.clone(),
+        pin,
+        replace: None,
+        player: Player::External,
+        plays: torrential_core::Plays::ANY,
+        to: Destination::Folder(None),
+        packs,
+    };
+    let played = match attempt::run(ctx, ask, report).await {
+        attempt::Outcome::Played(played) => *played,
+        attempt::Outcome::Failed { error, tried } if tried.is_empty() => return Err(error),
+        attempt::Outcome::Failed { error, tried } => return Err(error.with_details(Details::Tried(tried))),
+    };
+    let attempt::Played { name, video, release, job: id, .. } = played;
+    let mut jobs = ctx.owner.ask(|reply| Command::Status { refs: vec![id.to_hex()], reply }).await?;
+    let job = jobs.pop().ok_or_else(|| Error::new(ErrorCode::NotFound, "the download that started is gone"))?;
+    let outcome = if before.contains(&id) { GetOutcome::Existing } else { GetOutcome::Started };
+    Ok(Downloaded { name, video, release, job, outcome })
 }
 
 #[cfg(test)]

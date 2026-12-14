@@ -262,6 +262,34 @@ impl Key {
     }
 }
 
+/// The settings the web app can read and change. Network, server and player settings stay in
+/// config.yaml, and indexers have their own commands.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Settings {
+    /// `downloads.dir`; `None` keeps the default folder.
+    pub downloads: Option<PathBuf>,
+    pub plays_max: PlaysMax,
+    pub preferences: Preferences,
+    pub updates: Policy,
+    pub subtitles_online: bool,
+    pub catalog_online: bool,
+    pub ffmpeg_fetch: bool,
+}
+
+impl Settings {
+    pub fn of(config: &Config) -> Self {
+        Self {
+            downloads: config.downloads.clone(),
+            plays_max: config.plays_max,
+            preferences: config.preferences,
+            updates: config.updates,
+            subtitles_online: config.subtitles.online,
+            catalog_online: config.catalog.online,
+            ffmpeg_fetch: config.ffmpeg.fetch,
+        }
+    }
+}
+
 /// The Torznab indexers in config.yaml, and the sources it disables.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Indexers {
@@ -365,6 +393,93 @@ pub fn save_server(paths: &Paths, on: bool, writes: &Writes) -> Result<(PathBuf,
         let edited = if on { with_block(text, "server", "server: true\n") } else { without_block(text, "server") };
         (read_server(&edited).ok() == Some(on)).then_some(edited)
     })
+}
+
+/// Writes the settings the web app changes into config.yaml, leaving every other line, including
+/// comments, indexers and advanced settings, as it was. The whole file must still load.
+pub fn save_settings(paths: &Paths, env: &Env, wanted: &Settings, writes: &Writes) -> Result<(PathBuf, bool), Error> {
+    let (path, text) = read(paths)?.unwrap_or_else(|| (path(paths), String::new()));
+    let edited = edit_settings(&text, wanted).ok_or_else(|| {
+        invalid(&path, None, "torrential cannot rewrite these settings in this file; edit it by hand")
+    })?;
+    let parsed = parse(&edited, env).map_err(|(line, message)| invalid(&path, line, &message))?;
+    if Settings::of(&parsed) != *wanted {
+        return Err(invalid(&path, None, "the edited settings did not read back as written"));
+    }
+    if edited == text {
+        return Ok((path, false));
+    }
+    let target = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    if let Some(dir) = target.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| writes.error(dir, e))?;
+    }
+    let write = if holds_key(&edited) { write_private } else { write_atomic };
+    write(&target, edited.as_bytes()).map_err(|e| writes.error(&target, e))?;
+    Ok((path, true))
+}
+
+fn edit_settings(text: &str, wanted: &Settings) -> Option<String> {
+    let mut edited = match &wanted.downloads {
+        Some(dir) => set_nested(text, "downloads", "dir", Some(&scalar(&dir.display().to_string())))?,
+        None => without_block(text, "downloads"),
+    };
+    let max = if wanted.plays_max.0 == u64::MAX { "none".to_string() } else { size_text(wanted.plays_max.0) };
+    edited = set_nested(&edited, "plays", "max", Some(&max))?;
+    edited = if wanted.preferences.is_empty() {
+        without_block(&edited, "preferences")
+    } else {
+        with_block(&edited, "preferences", &block(&wanted.preferences))
+    };
+    edited = set_nested(&edited, "subtitles", "online", Some(bool_text(wanted.subtitles_online)))?;
+    edited = set_nested(&edited, "catalog", "online", Some(bool_text(wanted.catalog_online)))?;
+    edited = set_nested(&edited, "ffmpeg", "fetch", Some(bool_text(wanted.ffmpeg_fetch)))?;
+    edited = with_block(&edited, "updates", &format!("updates: {}\n", wanted.updates.as_str()));
+    Some(edited)
+}
+
+fn bool_text(value: bool) -> &'static str {
+    if value { "true" } else { "false" }
+}
+
+/// `text` with the scalar `key` under the top-level `section` set to `value`, inserted if absent.
+/// A missing section is added. Comments and the section's other keys stay.
+fn set_nested(text: &str, section: &str, key: &str, value: Option<&str>) -> Option<String> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let Some((start, end)) = block_lines(&lines, section) else {
+        let Some(value) = value else { return Some(text.to_string()) };
+        return Some(with_block(text, section, &format!("{section}:\n  {key}: {value}\n")));
+    };
+    if !opens(lines[start], section) {
+        return None;
+    }
+    let child = lines[start + 1..end].iter().find(|line| is_content(line)).map_or(2, |line| indent(line));
+    if child == 0 || lines[start].starts_with([' ', '\t']) {
+        return None;
+    }
+    let named = |index: usize| {
+        indent(lines[index]) == child
+            && lines[index].trim_start().strip_prefix(key).is_some_and(|rest| rest.starts_with(':'))
+    };
+    let prefix = " ".repeat(child);
+    if let Some(at) = (start + 1..end).find(|&index| named(index)) {
+        let Some(value) = value else { return Some(text.to_string()) };
+        let newline = if lines[at].ends_with("\r\n") {
+            "\r\n"
+        } else if lines[at].ends_with('\n') {
+            "\n"
+        } else {
+            ""
+        };
+        let replacement = format!("{prefix}{key}: {value}{newline}");
+        return Some([lines[..at].concat(), replacement, lines[at + 1..].concat()].concat());
+    }
+    let Some(value) = value else { return Some(text.to_string()) };
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut before = lines[..end].concat();
+    if !before.is_empty() && !before.ends_with('\n') {
+        before.push('\n');
+    }
+    Some([before, format!("{prefix}{key}: {value}{newline}"), lines[end..].concat()].concat())
 }
 
 /// The Torznab indexers in config.yaml. The rest of the file need not be valid.
@@ -1439,5 +1554,75 @@ player: mpv
         std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o644)).unwrap();
         folder.save(LAPTOP);
         assert_eq!(format!("{:o}", mode()), "600", "setup closes a file that holds a key");
+    }
+
+    #[test]
+    fn web_settings_keep_advanced_settings_comments_and_indexers() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let root = dir.path().join("root");
+        let env = Env::from_pairs([("HOME", home.to_str().unwrap()), ("TORRENTIAL_HOME", root.to_str().unwrap())]);
+        let paths = Paths::resolve(&env, 501, None).unwrap();
+        std::fs::create_dir_all(&paths.config).unwrap();
+        let start = "\
+# my settings
+downloads:
+  dir: ~/isos # big disk
+plays:
+  max: 5GiB
+preferences:
+  screen: tv
+catalog:
+  online: true
+  endpoint: https://cinemeta.example
+sources:
+  disabled: [nyaa] # keep this
+  torznab:
+    - name: j
+      url: http://x/api
+      api_key: k3y
+server: true
+torrent_interface: wg0
+";
+        std::fs::write(path(&paths), start).unwrap();
+        let writes = Writes { sandboxed: false, rerun: "change settings in the web app".into() };
+        let mut wanted = Settings::of(&Config::load(&paths, &env).unwrap());
+        assert_eq!(wanted.downloads, Some(home.join("isos")));
+        wanted.downloads = Some(home.join("films"));
+        wanted.plays_max = PlaysMax(u64::MAX);
+        wanted.preferences =
+            Preferences { screen: Some(Screen::Phone), max_size: Some(4_000_000_000), playback: Some(Playback::H264) };
+        wanted.subtitles_online = false;
+        wanted.catalog_online = false;
+        wanted.ffmpeg_fetch = false;
+        wanted.updates = Policy::Notify;
+        save_settings(&paths, &env, &wanted, &writes).unwrap();
+        let text = std::fs::read_to_string(path(&paths)).unwrap();
+        assert!(text.contains("# my settings\n"), "{text}");
+        assert!(text.contains("dir: "), "{text}");
+        assert!(text.contains("max: none\n"), "{text}");
+        assert!(text.contains("endpoint: https://cinemeta.example\n"), "{text}");
+        assert!(text.contains("disabled: [nyaa] # keep this\n"), "{text}");
+        assert!(text.contains("api_key: k3y\n"), "{text}");
+        assert!(text.contains("server: true\n"), "{text}");
+        assert!(text.contains("torrent_interface: wg0\n"), "{text}");
+        assert!(text.contains("online: false\n"), "{text}");
+        assert!(text.contains("fetch: false\n"), "{text}");
+        assert!(text.contains("updates: notify\n"), "{text}");
+        assert!(text.contains("screen: phone\n"), "{text}");
+        let reloaded = Config::load(&paths, &env).unwrap();
+        assert_eq!(Settings::of(&reloaded), wanted);
+        assert_eq!(reloaded.catalog.endpoint.as_deref(), Some("https://cinemeta.example"));
+        assert_eq!(reloaded.exposure.server, true);
+        assert_eq!(reloaded.search.disabled, ["nyaa"]);
+
+        wanted.downloads = None;
+        assert!(save_settings(&paths, &env, &wanted, &writes).unwrap().1);
+        assert!(!std::fs::read_to_string(path(&paths)).unwrap().contains("downloads:"));
+        assert_eq!(Settings::of(&Config::load(&paths, &env).unwrap()).downloads, None);
+
+        wanted.downloads = Some("relative".into());
+        let refused = save_settings(&paths, &env, &wanted, &writes).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Usage);
     }
 }

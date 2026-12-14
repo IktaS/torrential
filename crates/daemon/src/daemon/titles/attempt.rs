@@ -39,6 +39,16 @@ const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// indexes have answered by then, and a lawful catalog among them would lead.
 const STRONG_AFTER: Duration = Duration::from_millis(2500);
 
+/// Whether a play may try any ranked source, or looks for a season or complete pack first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Packs {
+    #[default]
+    Any,
+    /// Try a release covering a season or more before single episodes, and wait for the search
+    /// to finish before falling back to a single episode.
+    Prefer,
+}
+
 /// What a caller asks a title play for.
 pub struct PlayTitle {
     pub video: VideoRef,
@@ -53,6 +63,8 @@ pub struct PlayTitle {
     /// Where its download goes. A title played into the plays folder downloads in playing order
     /// to be watched; one played into a folder downloads as `get` downloads, to be kept.
     pub to: Destination,
+    /// Whether season and complete packs go before single episodes.
+    pub packs: Packs,
 }
 
 pub enum Outcome {
@@ -162,12 +174,13 @@ pub async fn run(ctx: &Ctx, ask: PlayTitle, mut report: impl FnMut(AttemptEvent)
         error: None,
     };
     let line_up = |search: &Searching, tried: &[Tried]| {
-        next_up(&ask, ctx.titles.line(&jobs, &title.video, search.releases.clone(), ask.player, ffmpeg), tried)
+        let line = ctx.titles.line(&jobs, &title.video, search.releases.clone(), ask.player, ffmpeg);
+        next_up(&ask, ask.order(line), tried)
     };
     loop {
         let ran = search.started.elapsed();
         let first = line_up(&search, &walk.tried).into_iter().next();
-        if may_start(first.as_ref(), ran, search.over()) {
+        if may_start(first.as_ref(), ran, search.over(), ask.packs) {
             break;
         }
         let strong_after = tokio::time::Instant::from_std(search.started + STRONG_AFTER);
@@ -224,10 +237,20 @@ fn unreachable(interface: &str) -> Error {
 /// so far, `ran` into the search. A strong swarm in a lawful catalog leads whatever slower
 /// indexes find. Any strong swarm may go once the quick indexes have answered. Anything goes once
 /// the search is `over`.
-fn may_start(first: Option<&Release>, ran: Duration, over: bool) -> bool {
+fn may_start(first: Option<&Release>, ran: Duration, over: bool, packs: Packs) -> bool {
+    // A caller that wants a pack does not settle for a single episode while other indexes may
+    // still answer with one.
+    if packs == Packs::Prefer && first.is_some_and(|release| !is_pack(release)) {
+        return over;
+    }
     let lawful = |r: &Release| r.sources.iter().any(|source| torrential_search::lawful(source));
     let strong = first.filter(|r| r.swarm == Some(Swarm::Strong));
     over || strong.is_some_and(|r| lawful(r) || ran >= STRONG_AFTER)
+}
+
+/// Whether `release` holds a season, several seasons or a whole series.
+fn is_pack(release: &Release) -> bool {
+    matches!(release.span, Some(Span::Season(_) | Span::Seasons { .. } | Span::Complete))
 }
 
 /// A title's search as it runs, and the best of what it has found so far.
@@ -356,6 +379,16 @@ impl Walk<'_> {
 }
 
 impl PlayTitle {
+    /// The order this play tries `line`'s healthy sources in. A download that wants a pack puts
+    /// season and complete packs first while keeping each group's ranking and leaving failed
+    /// releases last.
+    fn order(&self, mut line: Vec<Release>) -> Vec<Release> {
+        if self.packs == Packs::Prefer {
+            line.sort_by_key(|release| (release.failed.is_some(), !is_pack(release)));
+        }
+        line
+    }
+
     /// Whether this play may try `release`: never the download it replaces, only the pinned
     /// release when one is, and never one whose name says a codec the screen does not decode, held
     /// here or not. A trial checks again once it knows the release's torrent.
@@ -639,6 +672,7 @@ mod tests {
             player: Player::External,
             plays: Plays::BROWSER,
             to: Destination::Plays,
+            packs: Packs::Any,
         };
         let line: Vec<Release> = (1..=12).map(release).collect();
         type Row<'a> = (Option<u8>, Option<u8>, &'a [u8], &'a [u8]);
@@ -684,8 +718,38 @@ mod tests {
             (None, ms(10), true, true),
         ];
         for (n, (first, ran, over, expected)) in table.into_iter().enumerate() {
-            assert_eq!(may_start(first, ran, over), expected, "row {n}");
+            assert_eq!(may_start(first, ran, over, Packs::Any), expected, "row {n}");
         }
+
+        let pack = Release { span: Some(Span::Season(1)), ..listed("knaben", Some(40)) };
+        assert!(!may_start(Some(&crowded), ms(2500), false, Packs::Prefer), "wait for a pack to answer");
+        assert!(may_start(Some(&crowded), ms(2500), true, Packs::Prefer), "fall back once the search is over");
+        assert!(may_start(Some(&pack), ms(2500), false, Packs::Prefer), "a strong pack may go at once");
+    }
+
+    #[test]
+    fn a_play_that_wants_a_pack_orders_healthy_packs_before_single_episodes_and_failures() {
+        let single = Release { seeders: Some(40), sources: vec!["knaben".into()], ..release(1) };
+        let pack = Release { span: Some(Span::Season(1)), seeders: Some(20), ..single.clone() };
+        let failed = Release { failed: Some(Skip::NoData { waited_s: 30 }), ..pack.clone() };
+        let ask = PlayTitle {
+            video: "tt0063350".parse().unwrap(),
+            pin: None,
+            replace: None,
+            player: Player::External,
+            plays: Plays::ANY,
+            to: Destination::Folder(None),
+            packs: Packs::Prefer,
+        };
+        let ordered: Vec<ReleaseId> =
+            ask.order(vec![single.clone(), failed.clone(), pack.clone()]).into_iter().map(|r| r.id).collect();
+        assert_eq!(ordered, [pack.id, single.id, failed.id]);
+        let same: Vec<ReleaseId> = PlayTitle { packs: Packs::Any, ..ask }
+            .order(vec![single.clone(), pack.clone(), failed.clone()])
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(same, [single.id, pack.id, failed.id]);
     }
 
     fn torrent(name: &str, files: &[(&str, u64)]) -> Metainfo {

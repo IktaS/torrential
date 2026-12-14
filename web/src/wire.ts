@@ -124,6 +124,8 @@ export type MetadataSource = "download" | "cache" | "torrent_file" | "torrent_ur
 
 export type FilesReply = { id: string, name: string | null, total_size: number, files: Array<TorrentFile>, metadata_source: MetadataSource, elapsed_ms: number, };
 
+export type GetOutcome = "started" | "queued" | "existing" | "updated" | "planned";
+
 export type ChangeResult = "paused" | "already_paused" | "already_done" | "already_stopped" | "resumed" | "already_running" | "removed" | "already_removed" | "checking";
 
 export type Kept = { path: string, reason: string, };
@@ -426,6 +428,46 @@ export type Version = { version: string,
  */
 notice: string | null, };
 
+export type ScreenChoice = "phone" | "laptop" | "tv" | "tv4k";
+
+export type PlaybackChoice = "hevc-hdr" | "hevc" | "h264";
+
+export type UpdatesChoice = "auto" | "notify" | "off";
+
+export type SettingsValues = {
+/**
+ * `None` uses the default downloads folder.
+ */
+downloads_dir: string | null, plays_max: string, max_download_size: string, screen: ScreenChoice | null, playback: PlaybackChoice | null, subtitles_online: boolean, catalog_online: boolean, ffmpeg_fetch: boolean, updates: UpdatesChoice, };
+
+export type SettingsView = { config_file: string, settings: SettingsValues, default_downloads_dir: string,
+/**
+ * Fields whose saved value waits for the engine to restart.
+ */
+restart_required: Array<string>, };
+
+export type BatchStatus = "active" | "done" | "cancelled";
+
+export type EpisodeState = "waiting" | "working" | "started" | "failed" | "cancelled";
+
+export type BatchEpisode = { video: string, season: number, episode: number, name: string | null, state: EpisodeState,
+/**
+ * The kept download that holds this episode, once one has started.
+ */
+job: string | null, error: Error | null, };
+
+export type Batch = { id: string, title: string, name: string, season: number | null, status: BatchStatus, episodes: Array<BatchEpisode>, created_at: number, };
+
+export type StartBatch = { title: string,
+/**
+ * A season number for one season, or absent for every aired regular season.
+ */
+season: number | null, };
+
+export type BatchId = { id: string, };
+
+export type BatchList = { batches: Array<Batch>, };
+
 export type SearchMessage = { "type": "update", result: SearchResult, pending: Array<string>, } | { "type": "done", result: SearchResult, } | { "type": "error", error: Error, };
 
 export type FfmpegMessage = { "type": "progress", done: number, size: number, } | { "type": "ready" } | { "type": "error", error: Error, };
@@ -471,6 +513,14 @@ source?: string,
  * The download that stalled.
  */
 replace?: string, };
+
+export type DownloadTitle = {
+/**
+ * `tt0063350`, `tt0903747:3:5`, or a series for its next episode.
+ */
+video: string, source?: string, };
+
+export type DownloadLine = { "type": "downloaded", video: string, title: string, release: Release, job: Job, outcome: GetOutcome, } | { "type": "failed", error: Error, tried: Array<Tried>, };
 
 export type PlayingLine = { "type": "playing", video: string, release: Release, play: PlayInfo, resume_at: number | null, };
 

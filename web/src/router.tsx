@@ -13,6 +13,8 @@ export type Route =
   | { page: "downloads" }
   /** The phones and TVs that watch from this Mac, and the code that adds one. */
   | { page: "devices" }
+  /** Torrential's settings on this computer, which paired devices cannot reach. */
+  | { page: "settings" }
   | { page: "missing" };
 
 const CHANGED = "torrential:navigate";
@@ -51,6 +53,7 @@ function parse(href: string): Route {
   }
   if (parts[0] === "downloads" && parts.length === 1) return { page: "downloads" };
   if (parts[0] === "devices" && parts.length === 1) return { page: "devices" };
+  if (parts[0] === "settings" && parts.length === 1) return { page: "settings" };
   return { page: "missing" };
 }
 

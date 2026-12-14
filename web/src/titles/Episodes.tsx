@@ -1,11 +1,13 @@
 import { CheckIcon } from "@heroicons/react/16/solid";
 import { artUrl, type EpisodeInfo, type TitlePage, type Watched } from "../api";
+import { BatchButton } from "../downloads/Batches";
 import { day, minutesLeft } from "../lib/format";
 import { videoOf } from "../lib/video";
 import { Link, playPath } from "../router";
 import { Meter } from "../ui/Meter";
+import { DownloadButton } from "./Download";
 import { Blank, Picture } from "./Picture";
-import { episodeName, seasonName } from "./words";
+import { episodeCode, episodeName, seasonName } from "./words";
 
 /** The regular seasons in order, then the specials. */
 export function seasonOrder(page: TitlePage): number[] {
@@ -53,12 +55,20 @@ function EpisodeRow({ id, episode, watched, next }: { id: string; episode: Episo
       )}
     </>
   );
+  const video = videoOf(id, episode);
   return (
-    <li>
+    <li className="flex items-center gap-1">
       {aired ? (
-        <Link href={playPath(videoOf(id, episode))} aria-current={next ? "true" : undefined} className={`${ROW} hover:bg-white/5`}>
-          {body}
-        </Link>
+        <>
+          <Link
+            href={playPath(video)}
+            aria-current={next ? "true" : undefined}
+            className={`${ROW} min-w-0 flex-1 hover:bg-white/5`}
+          >
+            {body}
+          </Link>
+          <DownloadButton video={video} look="episode" label={`Download ${episodeCode(episode)}`} />
+        </>
       ) : (
         <div aria-disabled="true" title="This episode has not aired" className={`${ROW} opacity-50`}>
           {body}
@@ -83,11 +93,24 @@ export function Episodes({ page, season, onSeason, next }: Props) {
   if (!shown) return null;
   return (
     <section aria-labelledby="episodes" className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h2 id="episodes" className="text-lg font-medium text-ink">
           Episodes
         </h2>
-        <div className="inline-grid grid-cols-[1fr_--spacing(8)] text-ink">
+        <div className="flex flex-wrap items-center gap-2">
+          <BatchButton
+            title={page.id}
+            season={shown.number}
+            label={`Download ${seasonName(shown.number)}`}
+            titleText={`Download every aired episode of ${seasonName(shown.number)}.`}
+          />
+          <BatchButton
+            title={page.id}
+            season={null}
+            label="Download all episodes"
+            titleText="Download every aired episode of every season."
+          />
+          <div className="inline-grid grid-cols-[1fr_--spacing(8)] text-ink">
           <select
             name="season"
             aria-label="Season"
@@ -104,6 +127,7 @@ export function Episodes({ page, season, onSeason, next }: Props) {
           <svg viewBox="0 0 8 5" width="8" height="5" fill="none" aria-hidden="true" className="pointer-events-none col-start-2 row-start-1 place-self-center">
             <path d="M.5.5 4 4 7.5.5" stroke="currentcolor" />
           </svg>
+          </div>
         </div>
       </div>
       <ol role="list" aria-label={seasonName(shown.number)} className="-mx-2 flex flex-col gap-1">

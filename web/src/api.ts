@@ -28,6 +28,11 @@
 //   GET  /api/title/art?id=&kind=[&season=&episode=]       an image, see artUrl
 //   GET  /api/title/sources?video=[&width=&height=&scale=&playback=]   NDJSON stream of SearchMessage
 //   POST /api/title/play     PlayTitle                     NDJSON stream of PlayMessage
+//   POST /api/title/download DownloadTitle                 NDJSON stream of DownloadMessage
+//   GET  /api/batches                                     BatchList
+//   POST /api/batches        StartBatch                    Batch, then it downloads in the engine
+//   POST /api/batches/cancel BatchId                       Batch
+//   POST /api/batches/retry  BatchId                       Batch
 //   POST /api/watched        Position                      Saved
 //   POST /api/watched/forget Forget                        {}
 //   POST /api/library        { title, saved }              { saved: boolean }
@@ -44,6 +49,8 @@
 // The engine:
 //
 //   GET  /api/version                                      Version
+//   GET  /api/settings                                     SettingsView, on the engine's machine only
+//   POST /api/settings       SettingsValues                SettingsView, on the engine's machine only
 //
 // Play on TV. A paired phone may cast and work the remote too:
 //
@@ -55,6 +62,9 @@
 import type {
   AttemptEvent,
   AudioTrack,
+  Batch,
+  BatchList,
+  BatchStatus,
   Cast,
   CastAction,
   CastStart,
@@ -69,7 +79,10 @@ import type {
   Country,
   Device,
   DeviceList,
+  DownloadLine,
+  DownloadTitle,
   EpisodeInfo,
+  EpisodeState,
   Error,
   ErrorCode,
   Event,
@@ -103,8 +116,11 @@ import type {
   SearchMessage as EngineSearchMessage,
   SearchResult,
   Season,
+  SettingsValues,
+  SettingsView,
   Skip,
   SourceReport,
+  StartBatch,
   StreamedFile,
   SubtitleTrack,
   Swarm,
@@ -112,6 +128,7 @@ import type {
   TitlePage,
   TitleSearch,
   TorrentFile,
+  Tried,
   Tv,
   TvList,
   Version,
@@ -123,6 +140,9 @@ import { THUMBNAIL_EVERY } from "./wire";
 
 export type {
   AudioTrack,
+  Batch,
+  BatchList,
+  BatchStatus,
   Cast,
   CastAction,
   CastStart,
@@ -137,7 +157,10 @@ export type {
   Country,
   Device,
   DeviceList,
+  DownloadLine,
+  DownloadTitle,
   EpisodeInfo,
+  EpisodeState,
   ErrorCode,
   FfmpegMessage,
   FilePieces,
@@ -164,8 +187,11 @@ export type {
   Resolution,
   SearchResult,
   Season,
+  SettingsValues,
+  SettingsView,
   Skip,
   SourceReport,
+  StartBatch,
   StreamedFile,
   SubtitleTrack,
   Swarm,
@@ -173,6 +199,7 @@ export type {
   TitlePage,
   TitleSearch,
   TorrentFile,
+  Tried,
   Tv,
   TvList,
   Version,
@@ -209,6 +236,9 @@ export type JobEvent = Exclude<Event, { event: "search_update" }>;
 
 /** One line of the /api/title/play stream. The last is `playing` or `failed`. */
 export type PlayMessage = Exclude<AttemptEvent, { type: "playing" }> | PlayingLine;
+
+/** One line of the /api/title/download stream. The last is `downloaded` or `failed`. */
+export type DownloadMessage = Exclude<AttemptEvent, { type: "playing" } | { type: "failed" }> | DownloadLine;
 
 /** What of a title a release holds: `film`, `s3e5`, `s3`, `s1-5`, or `complete`. */
 export type Span = string;
@@ -471,6 +501,37 @@ export async function* playTitle(request: PlayTitle, signal?: AbortSignal): Asyn
 }
 
 /**
+ * Downloads a film or episode to keep in the configured downloads folder, trying its sources in
+ * order. The last line is `downloaded` or `failed`. Leaving stops the search for a source; a
+ * download that has started continues in the engine.
+ */
+export async function* downloadTitle(request: DownloadTitle, signal?: AbortSignal): AsyncGenerator<DownloadMessage> {
+  const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request), signal };
+  const response = await answered("/api/title/download", init);
+  yield* lines<DownloadMessage>(response);
+}
+
+/** The season and show downloads, newest first, with each episode's state. */
+export function batches(signal?: AbortSignal): Promise<BatchList> {
+  return request<BatchList>("/api/batches", { signal });
+}
+
+/** Starts downloading every aired episode of `season`, or every aired regular season when it is null. */
+export function startBatch(title: string, season: number | null): Promise<Batch> {
+  return post<Batch>("/api/batches", { title, season });
+}
+
+/** Stops episodes that have not started yet; downloads already started keep going. */
+export function cancelBatch(id: string): Promise<Batch> {
+  return post<Batch>("/api/batches/cancel", { id });
+}
+
+/** Queues the failed episodes again. */
+export function retryBatch(id: string): Promise<Batch> {
+  return post<Batch>("/api/batches/retry", { id });
+}
+
+/**
  * Saves where a tab is. `kept` is false while another screen that started or resumed the video since keeps the place.
  * Kept alive past the page, since the player saves when the page hides.
  */
@@ -495,6 +556,16 @@ export function home(signal?: AbortSignal): Promise<Home> {
 
 export function version(signal?: AbortSignal): Promise<Version> {
   return request<Version>("/api/version", { signal });
+}
+
+/** The settings the web app can change. Only the computer running torrential may ask. */
+export function settings(signal?: AbortSignal): Promise<SettingsView> {
+  return request<SettingsView>("/api/settings", { signal });
+}
+
+/** Saves the settings the web app can change, and answers with the values as stored. */
+export function saveSettings(values: SettingsValues, signal?: AbortSignal): Promise<SettingsView> {
+  return post<SettingsView>("/api/settings", values, signal);
 }
 
 export function tvs(signal?: AbortSignal): Promise<TvList> {

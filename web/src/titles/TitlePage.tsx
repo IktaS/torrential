@@ -4,9 +4,11 @@ import { artUrl, setSaved, type TitlePage as Title } from "../api";
 import { count, list, minutes, minutesLeft, sentence } from "../lib/format";
 import { Link, navigate, playPath, titlePath } from "../router";
 import { CastButton } from "../cast/CastButton";
+import { BatchList } from "../downloads/Batches";
 import { Button, buttonClass } from "../ui/Button";
 import { Header } from "../ui/Header";
 import { Spinner } from "../ui/Spinner";
+import { DownloadButton } from "./Download";
 import { Episodes, seasonOrder } from "./Episodes";
 import { Logo } from "./Logo";
 import { Picture } from "./Picture";
@@ -18,6 +20,8 @@ import { episodeCode, findEpisode } from "./words";
 interface Primary {
   video: string;
   label: string;
+  /** The episode's code, such as S01E02, or null for a film. */
+  code: string | null;
   /** How much is left of a film or an episode that was started. */
   left: string | null;
 }
@@ -32,6 +36,7 @@ function primaryOf(page: Title): Primary | null {
   return {
     video: target.video,
     label: episode ? `${verb} ${episodeCode(episode)}` : verb,
+    code: episode ? episodeCode(episode) : null,
     left: resuming && duration ? minutesLeft(target.resume_at!, duration) : null,
   };
 }
@@ -161,7 +166,7 @@ function Details({ page, season, sources, onChange }: { page: Title; season: num
         <Facts page={page} />
         {page.synopsis && <p className="max-w-[60ch] text-base text-pretty text-soft">{page.synopsis}</p>}
         {page.cast.length > 0 && <p className="text-sm text-pretty text-pencil">Starring {list(page.cast)}</p>}
-        <div className="flex flex-wrap items-center gap-2 pt-1">
+        <div className="flex flex-wrap items-start gap-2 pt-1">
           {primary ? (
             <Link href={playPath(primary.video)} className={buttonClass({ variant: "primary", size: "large" })}>
               <PlayIcon aria-hidden="true" className="size-4 fill-paper" />
@@ -171,9 +176,11 @@ function Details({ page, season, sources, onChange }: { page: Title; season: num
           ) : (
             <p className="text-sm text-pencil">No episode has aired yet.</p>
           )}
+          {primary && <DownloadButton video={primary.video} label={primary.code ? `Download ${primary.code}` : "Download"} />}
           {primary && <CastButton look="page" start={{ video: primary.video }} />}
           <SaveButton page={page} onChange={onChange} />
         </div>
+        <BatchList title={page.id} heading={null} />
       </section>
 
       {listed && (

@@ -220,6 +220,7 @@ impl Harness {
             catalog: outside.catalog.clone(),
             tvs: outside.tvs,
             indexers: super::indexers::Indexers::new(Harness::paths(dir), Harness::env(dir)).unwrap(),
+            settings: super::settings::Settings::new(Harness::paths(dir), Harness::env(dir)),
         };
         let db = super::db::connect(&dir.path().join("state.db")).unwrap();
         let handle = tokio::runtime::Handle::current();

@@ -7,7 +7,7 @@ import { UpdateNotice } from "./UpdateNotice";
 const ON_MAC = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
 
 /** `current` is the page of the main navigation this one is, if any. */
-export function Header({ current }: { current: "search" | "downloads" | "devices" | null }) {
+export function Header({ current }: { current: "search" | "downloads" | "devices" | "settings" | null }) {
   const { jobs, link } = useJobs();
   const onMac = useOnMac();
   const active = jobs.filter(isActive).length;
@@ -43,9 +43,14 @@ export function Header({ current }: { current: "search" | "downloads" | "devices
           {active > 0 && <span className="text-action tabular-nums"> {active}</span>}
         </Link>
         {onMac && (
-          <Link href="/devices" aria-current={current === "devices" ? "page" : undefined} className={item}>
-            Devices
-          </Link>
+          <>
+            <Link href="/devices" aria-current={current === "devices" ? "page" : undefined} className={item}>
+              Devices
+            </Link>
+            <Link href="/settings" aria-current={current === "settings" ? "page" : undefined} className={item}>
+              Settings
+            </Link>
+          </>
         )}
       </nav>
     </header>

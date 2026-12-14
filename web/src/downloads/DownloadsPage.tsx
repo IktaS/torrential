@@ -7,6 +7,7 @@ import { Link, watchPath } from "../router";
 import { Button, buttonClass } from "../ui/Button";
 import { Header } from "../ui/Header";
 import { Meter } from "../ui/Meter";
+import { BatchList } from "./Batches";
 import { trashed } from "./trashed";
 import { SHORT_ID } from "../wire";
 
@@ -157,6 +158,7 @@ export function DownloadsPage() {
             {notice}
           </p>
         )}
+        <BatchList detailed />
         {jobs.length > 0 ? (
           <ul role="list" className="divide-y divide-white/8">
             {jobs.map((job) => (

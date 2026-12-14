@@ -1,6 +1,6 @@
 //! What every part of the engine reaches: the owner, the ports, and each feature's state.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 use tokio::sync::{mpsc, oneshot};
 use torrential_core::{Error, ErrorCode, Preferences};
@@ -54,4 +54,23 @@ pub struct Ctx {
     pub casts: super::cast::Casts,
     /// The Torznab indexers in config.yaml.
     pub indexers: super::indexers::Indexers,
+    /// The settings the web app reads and changes.
+    pub settings: super::settings::Settings,
+    /// Season and show downloads, with the episodes each still has to start.
+    pub batches: super::batches::Batches,
+    /// A weak reference to this engine's shared context, for tasks it starts in the background.
+    pub(super) self_ref: OnceLock<Weak<Ctx>>,
+}
+
+impl Ctx {
+    pub fn with_self(self_ref: Weak<Ctx>, make: impl FnOnce() -> Ctx) -> Ctx {
+        let ctx = make();
+        let _ = ctx.self_ref.set(self_ref);
+        ctx
+    }
+
+    /// The shared context a background task can own, once the engine has finished constructing it.
+    pub fn shared(&self) -> Arc<Ctx> {
+        self.self_ref.get().and_then(Weak::upgrade).expect("the engine is still running")
+    }
 }

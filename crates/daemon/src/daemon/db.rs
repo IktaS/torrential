@@ -113,6 +113,13 @@ CREATE TABLE deletions (
 ) STRICT;
 "#,
     "ALTER TABLE devices ADD COLUMN seen_from TEXT;",
+    r#"
+CREATE TABLE download_batches (
+    id TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+) STRICT;
+"#,
 ];
 
 /// The engine's database file, checked and migrated to this version's schema. The store, the

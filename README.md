@@ -75,6 +75,8 @@ torrential web
 
 Search by name. Each film or show is one card, not a list of torrents. Press Play. torrential picks the torrent that suits your language and the screen you watch on, and moves to the next one if it does not start. While you watch, the film gets the bandwidth before other downloads.
 
+Download keeps a film or episode in your downloads folder instead of the play cache. On a series page you can download one episode, a whole season, or every aired episode; torrential starts them in the background, tries a season or complete-series pack before single episodes, and falls back to individual torrents when no pack works.
+
 What you play goes to a folder that only torrential uses, capped at 20 GiB. When it fills, torrential deletes the plays you watched longest ago, but never the film you watched last or a title you saved. When you remove a download you started yourself, its files go to the Trash, or the Recycle Bin on Windows.
 
 torrential converts MKV files and surround sound for the browser with [ffmpeg](https://ffmpeg.org), and fetches ffmpeg the first time a file needs it.
@@ -141,7 +143,9 @@ The skill teaches Claude Code, Codex, Gemini CLI, Cursor, and other agents to us
 
 ## Settings
 
-`torrential setup` shows the screen and language torrential found on your computer and lets you change them. Film and show details come from Cinemeta and IMDb. Set everything else in `~/.config/torrential/config.yaml`, or `%LOCALAPPDATA%\torrential\config\config.yaml` on Windows:
+On the computer running torrential, open **Settings** in the web app to change the downloads folder, download size limit, play cache, playback preferences, online lookups, ffmpeg fetching and updates. The download folder applies to new downloads at once. Settings that need an engine restart say so after saving.
+
+`torrential setup` shows the screen and language torrential found on your computer and lets you change them. Network, server and player settings, and indexers, stay in `~/.config/torrential/config.yaml`, or `%LOCALAPPDATA%\torrential\config\config.yaml` on Windows:
 
 ```yaml
 downloads:
