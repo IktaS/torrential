@@ -117,6 +117,7 @@ async fn respond(ctx: &Ctx, request: &Request, route: &str, asker: &Asker) -> Re
         (Method::Post, "batches") => batches::start(ctx, body(request)?).await,
         (Method::Post, "batches/cancel") => batches::cancel(ctx, body(request)?),
         (Method::Post, "batches/retry") => batches::retry(ctx, body(request)?),
+        (Method::Post, "batches/remove") => batches::remove(ctx, body(request)?),
         (Method::Get, "settings") => settings::get(ctx, asker),
         (Method::Post, "settings") => {
             let values = body::<settings::ValuesWire>(request)?;

@@ -122,6 +122,15 @@ impl Batches {
         Ok(())
     }
 
+    pub fn remove(&self, id: &str) -> Result<(), Error> {
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let removed = conn.execute("DELETE FROM download_batches WHERE id = ?1", [id]).map_err(|e| self.fail(e))?;
+        if removed == 0 {
+            return Err(not_found(id));
+        }
+        Ok(())
+    }
+
     /// Claims the right to run a worker for `id`; false while one already runs.
     fn claim(&self, id: &str) -> bool {
         self.running.lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_string())
@@ -276,6 +285,12 @@ pub fn cancel(ctx: &Ctx, id: &str) -> Result<Batch, Error> {
         ctx.batches.save(&batch)?;
     }
     Ok(batch)
+}
+
+/// Removes a batch from the list. Episodes that have not started yet do not start; downloads
+/// already started stay in the engine as their own downloads.
+pub fn remove(ctx: &Ctx, id: &str) -> Result<(), Error> {
+    ctx.batches.remove(id)
 }
 
 /// Puts failed episodes back in the queue and starts the worker again.

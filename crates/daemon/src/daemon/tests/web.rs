@@ -2291,6 +2291,16 @@ async fn a_season_download_starts_a_batch_and_uses_one_season_pack_for_every_epi
         error(&(status, refused)),
         (400, "usage", "a film downloads with its Download button, not as a season or show")
     );
+
+    let (status, removed) = post(&h, "/api/batches/remove", json!({ "id": id })).await;
+    assert_eq!((status, removed), (200, json!({})));
+    let (_, list) = get(&h, "/api/batches").await;
+    assert!(list["batches"].as_array().unwrap().iter().all(|batch| batch["id"] != id.as_str()));
+    let (status, missing) = post(&h, "/api/batches/remove", json!({ "id": id })).await;
+    assert_eq!(
+        error(&(status, missing)),
+        (404, "not_found", format!("no season or show download has the ID {id}").as_str())
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

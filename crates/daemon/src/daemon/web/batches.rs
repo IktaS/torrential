@@ -49,3 +49,9 @@ pub fn cancel(ctx: &Ctx, Identify { id }: Identify) -> Result<Value, Error> {
 pub fn retry(ctx: &Ctx, Identify { id }: Identify) -> Result<Value, Error> {
     value(batches::retry(&ctx.shared(), &id)?)
 }
+
+/// `POST /api/batches/remove`: takes a batch off the list, stopping episodes not started yet.
+pub fn remove(ctx: &Ctx, Identify { id }: Identify) -> Result<Value, Error> {
+    batches::remove(ctx, &id)?;
+    value(serde_json::json!({}))
+}

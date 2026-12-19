@@ -33,6 +33,7 @@
 //   POST /api/batches        StartBatch                    Batch, then it downloads in the engine
 //   POST /api/batches/cancel BatchId                       Batch
 //   POST /api/batches/retry  BatchId                       Batch
+//   POST /api/batches/remove BatchId                       {}
 //   POST /api/watched        Position                      Saved
 //   POST /api/watched/forget Forget                        {}
 //   POST /api/library        { title, saved }              { saved: boolean }
@@ -529,6 +530,11 @@ export function cancelBatch(id: string): Promise<Batch> {
 /** Queues the failed episodes again. */
 export function retryBatch(id: string): Promise<Batch> {
   return post<Batch>("/api/batches/retry", { id });
+}
+
+/** Stops episodes that have not started yet and takes the batch off the list; started downloads stay. */
+export function removeBatch(id: string): Promise<void> {
+  return post<object>("/api/batches/remove", { id }).then(() => {});
 }
 
 /**

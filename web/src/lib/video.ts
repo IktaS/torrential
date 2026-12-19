@@ -1,3 +1,5 @@
+import type { Job } from "../wire";
+
 // A film or one episode of a series, written as the engine writes it: `tt0063350`, or
 // `tt0903747:3:5` for season 3, episode 5.
 
@@ -21,4 +23,23 @@ export function titleOf(video: string): string {
 export function episodeOf(video: string): { season: number; episode: number } | null {
   const [, season, episode] = video.split(":").map(Number);
   return season === undefined || episode === undefined ? null : { season, episode };
+}
+
+/** Whether a release's span (`film`, `s3e5`, `s3`, `s1-5`, or `complete`) holds `video`. */
+export function spanCovers(span: string, video: string): boolean {
+  const episode = episodeOf(video);
+  if (!episode) return span === "film";
+  if (span === "film") return false;
+  if (span === "complete") return true;
+  const exact = /^s(\d+)e(\d+)$/.exec(span);
+  if (exact) return Number(exact[1]) === episode.season && Number(exact[2]) === episode.episode;
+  const seasons = /^s(\d+)-(\d+)$/.exec(span);
+  if (seasons) return episode.season >= Number(seasons[1]) && episode.season <= Number(seasons[2]);
+  const season = /^s(\d+)$/.exec(span);
+  return season !== null && Number(season[1]) === episode.season;
+}
+
+/** Whether a download was made for this film or episode, rather than another title or another episode. */
+export function holdsVideo(job: Job, video: string): boolean {
+  return job.title?.title === titleOf(video) && spanCovers(job.title.span, video);
 }

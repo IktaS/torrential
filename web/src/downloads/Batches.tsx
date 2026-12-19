@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type ApiError, asApiError, type Batch, batches as fetchBatches, cancelBatch, retryBatch, startBatch } from "../api";
+import { type ApiError, asApiError, type Batch, batches as fetchBatches, cancelBatch, removeBatch, retryBatch, startBatch } from "../api";
 import { sentence } from "../lib/format";
 import { STATE_WORDS, useJobs } from "../lib/jobs";
 import { Button, type ButtonStyle } from "../ui/Button";
@@ -84,6 +84,10 @@ function BatchRow({ batch, detailed }: { batch: Batch; detailed: boolean }) {
   const done = batch.status === "done";
   const active = batch.status === "active";
   const jobsById = new Map(jobs.map((job) => [job.id, job]));
+  const downloaded = batch.episodes.filter((episode) => {
+    const job = episode.job ? jobsById.get(episode.job) : null;
+    return episode.state === "started" && job?.state === "done";
+  }).length;
   // A batch counts as complete once every started job is done too, so the summary does not say active while all bytes are here.
   const allDone =
     done &&
@@ -93,7 +97,7 @@ function BatchRow({ batch, detailed }: { batch: Batch; detailed: boolean }) {
       return episode.state === "started" && job?.state === "done";
     });
 
-  const act = (request: () => Promise<Batch>) => {
+  const act = (request: () => Promise<unknown>) => {
     setBusy(true);
     setProblem(null);
     request()
@@ -136,9 +140,17 @@ function BatchRow({ batch, detailed }: { batch: Batch; detailed: boolean }) {
               Cancel remaining
             </Button>
           )}
+          <Button
+            variant="quiet"
+            disabled={busy}
+            title="Stops episodes that have not started yet and takes this download off the list. Downloads already started keep going."
+            onClick={() => act(() => removeBatch(batch.id))}
+          >
+            Remove
+          </Button>
         </div>
       </div>
-      <Meter fraction={total === 0 ? 0 : started / total} label="Episodes started" tone={cancelled ? "muted" : "action"} />
+      <Meter fraction={total === 0 ? 0 : downloaded / total} label="Episodes downloaded" tone={cancelled ? "muted" : "action"} />
       {problem && (
         <p role="alert" className="text-sm text-pretty text-error">
           {sentence(problem.message)}
